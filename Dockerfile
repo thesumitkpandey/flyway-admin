@@ -1,43 +1,38 @@
-FROM refinedev/node:18 AS base
+# ---------- 1️⃣ Builder Stage ----------
+FROM node:20-alpine AS builder
 
-FROM base AS deps
+WORKDIR /app
 
-RUN apk add --no-cache libc6-compat
+# Enable pnpm
+RUN corepack enable
 
-COPY package.json yarn.lock* package-lock.json* pnpm-lock.yaml* .npmrc* ./
+# Copy package files first (better caching)
+COPY package.json pnpm-lock.yaml ./
 
-RUN \
-  if [ -f yarn.lock ]; then yarn --frozen-lockfile; \
-  elif [ -f package-lock.json ]; then npm ci; \
-  elif [ -f pnpm-lock.yaml ]; then yarn global add pnpm && pnpm i --frozen-lockfile; \
-  else echo "Lockfile not found." && exit 1; \
-  fi
+# Install dependencies
+RUN pnpm install --frozen-lockfile
 
-FROM base AS builder
-
-COPY --from=deps /app/refine/node_modules ./node_modules
-
+# Copy rest of the project
 COPY . .
 
-RUN npm run build
+# Build the project
+RUN pnpm build
 
-FROM base AS runner
 
-ENV NODE_ENV production
+# ---------- 2️⃣ Production Stage ----------
+FROM node:20-alpine
 
-COPY --from=builder /app/refine/public ./public
+WORKDIR /app
 
-RUN mkdir .next
-RUN chown refine:nodejs .next
+RUN corepack enable
 
-COPY --from=builder --chown=refine:nodejs /app/refine/.next/standalone ./
-COPY --from=builder --chown=refine:nodejs /app/refine/.next/static ./.next/static
-
-USER refine
+# Copy only necessary files from builder
+COPY --from=builder /app/package.json ./
+COPY --from=builder /app/pnpm-lock.yaml ./
+COPY --from=builder /app/.next ./.next
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/node_modules ./node_modules
 
 EXPOSE 3000
 
-ENV PORT 3000
-ENV HOSTNAME "0.0.0.0"
-
-CMD ["node", "server.js"]
+CMD ["pnpm", "start"]
